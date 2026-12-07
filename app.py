@@ -13,7 +13,6 @@ st.set_page_config(page_title="每日功過格", page_icon="☯️", layout="cen
 SUPABASE_URL = st.secrets.get("SUPABASE_URL", "您的_SUPABASE_PROJECT_URL")
 SUPABASE_KEY = st.secrets.get("SUPABASE_KEY", "您的_SUPABASE_ANON_KEY")
 
-#st.caption(f"DEBUG URL: {repr(SUPABASE_URL)} | KEY len: {len(str(SUPABASE_KEY))}")
 @st.cache_resource
 def init_connection() -> Client:
     return create_client(SUPABASE_URL, SUPABASE_KEY)
@@ -24,9 +23,9 @@ supabase = init_connection()
 def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode()).hexdigest()
 
-# --- 為新註冊使用者建立預設功過項目 ---
-def init_default_items_for_user(user_id: int):
-    default_items = [
+# --- 預設功過項目清單 ---
+def get_default_items(user_id: int) -> list[dict]:
+    return [
         {"user_id": user_id, "category": "善行", "item_name": "準時作息 / 早起", "points": 1, "is_active": True},
         {"user_id": user_id, "category": "善行", "item_name": "鍛鍊身體 / 氣功", "points": 1, "is_active": True},
         {"user_id": user_id, "category": "善行", "item_name": "靜心五分鐘 / 心平", "points": 1, "is_active": True},
@@ -38,20 +37,42 @@ def init_default_items_for_user(user_id: int):
         {"user_id": user_id, "category": "過失", "item_name": "口出惡言 / 發脾氣", "points": -1, "is_active": True},
         {"user_id": user_id, "category": "過失", "item_name": "浪費時間過度滑手機", "points": -1, "is_active": True},
     ]
-    supabase.table("merit_items").insert(default_items).execute()
+
+# --- 為新註冊使用者建立預設功過項目 ---
+def init_default_items_for_user(user_id: int):
+    default_items = get_default_items(user_id)
+    if default_items:
+        supabase.table("merit_items").insert(default_items).execute()
+
+# --- 為既有使用者同步補齊缺少的最新預設項目 ---
+def sync_default_items_for_user(user_id: int) -> int:
+    default_items = get_default_items(user_id)
+    existing = (
+        supabase.table("merit_items")
+        .select("category, item_name")
+        .eq("user_id", user_id)
+        .execute()
+        .data
+    )
+    existing_keys = {(row["category"], row["item_name"]) for row in existing}
+    missing_items = [
+        item for item in default_items
+        if (item["category"], item["item_name"]) not in existing_keys
+    ]
+    if missing_items:
+        supabase.table("merit_items").insert(missing_items).execute()
+    return len(missing_items)
 
 # --- 產生多工作表 Excel 報表輔助函式 (含單日心得) ---
 def generate_excel_report(df_logs: pd.DataFrame, notes_data: list) -> bytes:
     output = io.BytesIO()
     
-    # 1. 準備每日彙整
     daily_df = df_logs.groupby(df_logs["log_date"].dt.strftime("%Y-%m-%d")).agg(
         善行加分=("善行分數", "sum"),
         過失扣分=("過失分數", "sum"),
         當日淨得分=("points_snapshot", "sum")
     ).sort_index(ascending=False).reset_index().rename(columns={"log_date": "日期"})
 
-    # 2. 準備每週彙整
     df_temp = df_logs.copy()
     df_temp["週次"] = df_temp["log_date"].dt.strftime("%Y-W%V")
     weekly_df = df_temp.groupby("週次").agg(
@@ -60,7 +81,6 @@ def generate_excel_report(df_logs: pd.DataFrame, notes_data: list) -> bytes:
         單週淨得分=("points_snapshot", "sum")
     ).sort_index(ascending=False).reset_index()
 
-    # 3. 準備每月彙整
     df_temp["月份"] = df_temp["log_date"].dt.strftime("%Y-%m")
     monthly_df = df_temp.groupby("月份").agg(
         善行加分=("善行分數", "sum"),
@@ -68,12 +88,10 @@ def generate_excel_report(df_logs: pd.DataFrame, notes_data: list) -> bytes:
         單月淨得分=("points_snapshot", "sum")
     ).sort_index(ascending=False).reset_index()
 
-    # 4. 準備完整流水帳明細
     detail_df = df_logs[["log_date", "time_period", "item_name_snapshot", "points_snapshot"]].copy()
     detail_df["log_date"] = detail_df["log_date"].dt.strftime("%Y-%m-%d")
     detail_df.columns = ["日期", "時段", "項目名稱", "分數"]
 
-    # 5. 準備單日反思心得
     if notes_data:
         notes_df = pd.DataFrame(notes_data)[["log_date", "note_content"]].copy()
         notes_df = notes_df[notes_df["note_content"].notna() & (notes_df["note_content"].str.strip() != "")]
@@ -140,16 +158,13 @@ def auth_section():
                             
                         st.success("註冊成功！已為您建立預設功過清單，請切換至「登入」分頁。")
                     except Exception:
-                        st.error("此帳號已被使用，請更換其他帳號。")
-                    #except Exception as e:
-                        #st.error(f"註冊失敗原因：{e}")
+                        st.error("註冊失敗，請確認帳號是否已被使用或網路連線是否正常。")
 
 # --- 主應用程式 ---
 def main_app():
     user = st.session_state["user"]
     user_id = user["id"]
     
-    # 頂部導覽列
     col1, col2 = st.columns([3, 1])
     with col1:
         st.markdown(f"### 👋 你好，{user['display_name']}")
@@ -194,7 +209,7 @@ def main_app():
 
         st.divider()
         if not active_items:
-            st.warning("您目前沒有啟用中的功過項目，請先至「⚙️ 我的功過清單」新增項目！")
+            st.warning("您目前沒有啟用中的功過項目，請先至「⚙️ 我的功過清單」新增或同步項目！")
         else:
             with st.form("daily_check_form"):
                 st.subheader(f"📅 {date_str} ({time_period})")
@@ -242,7 +257,6 @@ def main_app():
                     st.success(f"已成功儲存 {date_str} 【{time_period}】的功過紀錄！")
                     st.rerun()
 
-        # 顯示當日三個時段的即時小計
         today_all_res = (
             supabase.table("daily_logs")
             .select("*")
@@ -255,7 +269,6 @@ def main_app():
             total_today = df_today["points_snapshot"].sum()
             st.info(f"📌 **{date_str} 全日累計總分：{total_today} 分**（共 {len(df_today)} 筆紀錄）")
 
-        # --- 新增：單日備註心得區塊 ---
         st.divider()
         st.subheader(f"📝 {date_str} 單日反思與心得備註")
         
@@ -291,7 +304,7 @@ def main_app():
                 st.rerun()
 
     # ==========================================
-    # 分頁 2：自動統計報表 (折線趨勢圖 + Excel 下載 + 週期彙整 + 心得回顧)
+    # 分頁 2：自動統計報表
     # ==========================================
     with menu[1]:
         all_logs_res = (
@@ -333,7 +346,6 @@ def main_app():
             m3.metric("本月累計", f"{month_score} 分")
             m4.metric("今年累計", f"{year_score} 分")
 
-            # 一鍵下載 Excel 報表按鈕 (含心得工作表)
             excel_bytes = generate_excel_report(df, all_notes_res.data)
             file_name = f"{user['display_name']}_功過紀錄報表_{date.today().isoformat()}.xlsx"
             st.download_button(
@@ -346,7 +358,6 @@ def main_app():
 
             st.divider()
 
-            # 善惡分數折線趨勢圖
             st.subheader("📈 善惡分數趨勢變化")
             chart_period = st.radio(
                 "選擇趨勢圖時間粒度：",
@@ -403,7 +414,6 @@ def main_app():
 
             st.divider()
 
-            # 週期彙整統計表格
             st.subheader("📋 週期彙整數據表")
             period_view = st.radio(
                 "選擇檢視週期：",
@@ -463,7 +473,7 @@ def main_app():
                         st.info(n["note_content"])
 
     # ==========================================
-    # 分頁 3：管理個人專屬功過清單 (不影響其他人與過去紀錄)
+    # 分頁 3：管理個人專屬功過清單 + 一鍵同步最新預設項目
     # ==========================================
     with menu[2]:
         st.subheader("➕ 新增我的專屬功過項目")
@@ -490,6 +500,17 @@ def main_app():
                     st.rerun()
 
         st.divider()
+        st.subheader("🔄 同步最新預設項目")
+        st.caption("只會補齊您清單中尚未擁有的預設項目，不會覆蓋既有項目或影響歷史紀錄。")
+        if st.button("🔄 同步補齊最新預設項目", use_container_width=True):
+            added_count = sync_default_items_for_user(user_id)
+            if added_count > 0:
+                st.success(f"已為您補齊 {added_count} 個新預設項目！")
+            else:
+                st.info("您的清單已包含所有最新預設項目。")
+            st.rerun()
+
+        st.divider()
         st.subheader("📋 我的現有項目（停用不影響歷史分數）")
         my_items = (
             supabase.table("merit_items")
@@ -501,7 +522,7 @@ def main_app():
         )
         
         if not my_items:
-            st.info("目前尚未建立任何項目，請從上方表單新增。")
+            st.info("目前尚未建立任何項目，請從上方表單新增或點擊同步預設項目。")
         else:
             for item in my_items:
                 col_a, col_b, col_c = st.columns([3, 1, 1])
@@ -562,9 +583,9 @@ def main_app():
                     st.session_state["user"]["password_hash"] = new_hash
                     st.success("✅ 密碼修改成功！下次登入請使用新密碼。")
 
-
 # --- 程式進入點 ---
 if "user" not in st.session_state:
-  auth_section()
+    auth_section()
 else:
-  main_app()
+    main_app()
+
