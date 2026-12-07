@@ -136,8 +136,10 @@ def auth_section():
                             init_default_items_for_user(created_user_id)
                             
                         st.success("註冊成功！已為您建立預設功過清單，請切換至「登入」分頁。")
-                    except Exception:
-                        st.error("此帳號已被使用，請更換其他帳號。")
+                    #except Exception:
+                        #st.error("此帳號已被使用，請更換其他帳號。")
+                    except Exception as e:
+                        st.error(f"註冊失敗原因：{e}")
 
 # --- 主應用程式 ---
 def main_app():
