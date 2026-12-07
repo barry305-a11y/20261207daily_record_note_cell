@@ -28,11 +28,14 @@ def hash_password(password: str) -> str:
 def init_default_items_for_user(user_id: int):
     default_items = [
         {"user_id": user_id, "category": "善行", "item_name": "準時作息 / 早起", "points": 1, "is_active": True},
-        {"user_id": user_id, "category": "善行", "item_name": "主動幫助他人", "points": 2, "is_active": True},
-        {"user_id": user_id, "category": "善行", "item_name": "情緒平和 / 耐心溝通", "points": 2, "is_active": True},
+        {"user_id": user_id, "category": "善行", "item_name": "鍛鍊身體 / 氣功", "points": 1, "is_active": True},
+        {"user_id": user_id, "category": "善行", "item_name": "靜心五分鐘 / 心平", "points": 1, "is_active": True},
+        {"user_id": user_id, "category": "善行", "item_name": "主動幫助他人 / 每日一善", "points": 1, "is_active": True},
+        {"user_id": user_id, "category": "善行", "item_name": "情緒平和 / 耐心溝通", "points": 1, "is_active": True},
         {"user_id": user_id, "category": "善行", "item_name": "閱讀或運動 30 分鐘", "points": 1, "is_active": True},
         {"user_id": user_id, "category": "過失", "item_name": "熬夜 / 拖延工作", "points": -1, "is_active": True},
-        {"user_id": user_id, "category": "過失", "item_name": "口出惡言 / 發脾氣", "points": -2, "is_active": True},
+        {"user_id": user_id, "category": "過失", "item_name": "違規 / 闖紅燈", "points": -1, "is_active": True},
+        {"user_id": user_id, "category": "過失", "item_name": "口出惡言 / 發脾氣", "points": -1, "is_active": True},
         {"user_id": user_id, "category": "過失", "item_name": "浪費時間過度滑手機", "points": -1, "is_active": True},
     ]
     supabase.table("merit_items").insert(default_items).execute()
