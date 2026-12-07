@@ -13,7 +13,7 @@ st.set_page_config(page_title="每日功過格", page_icon="☯️", layout="cen
 SUPABASE_URL = st.secrets.get("SUPABASE_URL", "您的_SUPABASE_PROJECT_URL")
 SUPABASE_KEY = st.secrets.get("SUPABASE_KEY", "您的_SUPABASE_ANON_KEY")
 
-st.caption(f"DEBUG URL: {repr(SUPABASE_URL)} | KEY len: {len(str(SUPABASE_KEY))}")
+#st.caption(f"DEBUG URL: {repr(SUPABASE_URL)} | KEY len: {len(str(SUPABASE_KEY))}")
 @st.cache_resource
 def init_connection() -> Client:
     return create_client(SUPABASE_URL, SUPABASE_KEY)
