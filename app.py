@@ -556,11 +556,9 @@ def main_app():
                     st.session_state["user"]["password_hash"] = new_hash
                     st.success("✅ 密碼修改成功！下次登入請使用新密碼。")
 
+
 # --- 程式進入點 ---
 if "user" not in st.session_state:
-    auth_section()
+  auth_section()
 else:
-    main_app()
-    auth_section()
-else:
-    main_app()
+  main_app()
