@@ -69,12 +69,26 @@ if not SUPABASE_URL or not SUPABASE_KEY:
     st.stop()
 
 
+# 資料庫 schema：正式環境不需設定（預設 public）；測試 App 在 Secrets 設定 SUPABASE_SCHEMA = "test"
+SUPABASE_SCHEMA = get_secret("SUPABASE_SCHEMA", "public")
+IS_TEST_ENV = SUPABASE_SCHEMA != "public"
+
+
 @st.cache_resource
-def init_connection() -> Client:
-    return create_client(SUPABASE_URL, SUPABASE_KEY)
+def init_connection(schema: str) -> Client:
+    if schema == "public":
+        return create_client(SUPABASE_URL, SUPABASE_KEY)
+    from supabase.client import ClientOptions  # 僅測試環境需要
+    return create_client(SUPABASE_URL, SUPABASE_KEY, options=ClientOptions(schema=schema))
 
 
-supabase = init_connection()
+supabase = init_connection(SUPABASE_SCHEMA)
+
+
+def show_env_banner():
+    """測試環境醒目提示，避免和正式環境搞混。"""
+    if IS_TEST_ENV:
+        st.warning(f"🧪 測試環境：目前連線至 `{SUPABASE_SCHEMA}` schema，資料不會影響正式環境。")
 
 # st.fragment 需要較新版 Streamlit；舊版則退回一般函式（功能不變，只是互動時會整頁重跑）
 fragment = getattr(st, "fragment", lambda func: func)
@@ -332,6 +346,7 @@ def render_register_form():
 
 
 def auth_section():
+    show_env_banner()
     st.title("☯️ 每日功過紀錄系統")
     st.caption("每日三省吾身・累積善行・個人資料獨立保密")
 
@@ -806,6 +821,7 @@ ADMIN_PAGE = ("🛠️ 管理員後台", render_admin_tab)
 def main_app():
     user = st.session_state["user"]
     is_admin = user["username"] == ADMIN_USERNAME
+    show_env_banner()
     show_flash()
 
     col1, col2 = st.columns([3, 1])
