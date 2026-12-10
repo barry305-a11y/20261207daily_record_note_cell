@@ -90,6 +90,17 @@ def show_env_banner():
     if IS_TEST_ENV:
         st.warning(f"🧪 測試環境：目前連線至 `{SUPABASE_SCHEMA}` schema，資料不會影響正式環境。")
 
+
+def error_detail(e: Exception) -> str:
+    """取得資料庫錯誤的詳細內容（代碼、訊息、提示）。"""
+    return str(e.json()) if callable(getattr(e, "json", None)) else str(e)
+
+
+def show_debug_error(e: Exception):
+    """僅測試環境顯示詳細錯誤，正式環境不外洩內部資訊。"""
+    if IS_TEST_ENV:
+        st.code(error_detail(e))
+
 # st.fragment 需要較新版 Streamlit；舊版則退回一般函式（功能不變，只是互動時會整頁重跑）
 fragment = getattr(st, "fragment", lambda func: func)
 
@@ -332,6 +343,7 @@ def render_register_form():
                 st.error("此帳號已被使用，請換一個帳號。")
             else:
                 st.error("註冊失敗，請確認網路連線是否正常後再試一次。")
+                show_debug_error(e)
             return
 
         if not insert_res.data:
@@ -341,8 +353,9 @@ def render_register_form():
         try:
             init_default_items_for_user(insert_res.data[0]["id"])
             st.success("註冊成功！已為您建立預設功過清單，請切換至「登入」分頁。")
-        except Exception:
+        except Exception as e:
             st.warning("帳號已建立，但預設清單匯入失敗。登入後可至「⚙️ 我的功過清單」點擊「同步補齊最新預設項目」。")
+            show_debug_error(e)
 
 
 def auth_section():
@@ -842,7 +855,15 @@ def main_app():
         "功能選單", list(pages), horizontal=True, label_visibility="collapsed", key="nav_page"
     )
     st.divider()
-    pages[selected_page](user)
+    try:
+        pages[selected_page](user)
+    except Exception as e:
+        # 測試環境：Streamlit Cloud 會遮蔽資料庫錯誤內容，這裡直接顯示以便除錯（正式環境不顯示）
+        if IS_TEST_ENV and type(e).__name__ == "APIError":
+            st.error("🧪 資料庫錯誤（僅測試環境顯示詳細內容）")
+            show_debug_error(e)
+            st.stop()
+        raise
 
 
 # --- 程式進入點 ---
