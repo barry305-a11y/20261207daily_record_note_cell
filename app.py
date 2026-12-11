@@ -98,6 +98,13 @@ def show_env_banner():
     if IS_TEST_ENV:
         key_type = "service key" if SUPABASE_SERVICE_KEY else "anon key"
         st.warning(f"🧪 測試環境：目前連線至 `{SUPABASE_SCHEMA}` schema（使用 {key_type}），資料不會影響正式環境。")
+        if not SUPABASE_SERVICE_KEY:
+            # 只列出名稱（不顯示內容），方便檢查 Secrets 是否寫對、有沒有被放進區段標題底下
+            try:
+                names = ", ".join(str(k) for k in st.secrets.keys())
+            except Exception:
+                names = "（無法讀取）"
+            st.caption(f"未讀到 SUPABASE_SERVICE_KEY。目前 Secrets 內偵測到的項目名稱：{names}")
 
 
 def error_detail(e: Exception) -> str:
