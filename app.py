@@ -1,5 +1,7 @@
+import base64
 import hashlib
 import io
+import json
 from datetime import date, datetime, timezone
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
@@ -62,10 +64,18 @@ def get_secret(key: str, default=None):
 ADMIN_USERNAME = get_secret("ADMIN_USERNAME", "barry305")
 
 # --- 連接 Supabase 資料庫 ---
-SUPABASE_URL = get_secret("SUPABASE_URL")
-SUPABASE_KEY = get_secret("SUPABASE_KEY")
+SUPABASE_URL = str(get_secret("SUPABASE_URL") or "").strip()
+# 優先使用伺服器端專用的 service key（可略過 RLS）；未設定時沿用原本的 SUPABASE_KEY（anon key）
+SUPABASE_SERVICE_KEY = str(get_secret("SUPABASE_SERVICE_KEY") or "").strip()
+SUPABASE_KEY = SUPABASE_SERVICE_KEY or str(get_secret("SUPABASE_KEY") or "").strip()
 if not SUPABASE_URL or not SUPABASE_KEY:
     st.error("尚未設定 SUPABASE_URL / SUPABASE_KEY，請至 Streamlit 的 Secrets 設定後重新啟動。")
+    st.stop()
+if not (SUPABASE_URL.isascii() and SUPABASE_KEY.isascii()):
+    st.error(
+        "Secrets 內的網址或金鑰含有中文或全形字元，通常是把說明文字當成金鑰貼上了。"
+        "請到 Streamlit 的 Secrets，確認 SUPABASE_URL、SUPABASE_KEY、SUPABASE_SERVICE_KEY 都是實際的值。"
+    )
     st.stop()
 
 
@@ -85,10 +95,33 @@ def init_connection(schema: str) -> Client:
 supabase = init_connection(SUPABASE_SCHEMA)
 
 
+def key_role(key: str) -> str:
+    """判斷金鑰角色（只讀取金鑰中公開的角色欄位，不會顯示金鑰內容）。"""
+    if key.startswith("sb_secret_"):
+        return "secret（伺服器端）"
+    if key.startswith("sb_publishable_"):
+        return "publishable（前端公開用）"
+    try:
+        payload = key.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        return str(json.loads(base64.urlsafe_b64decode(payload)).get("role", "未知"))
+    except Exception:
+        return "無法判斷"
+
+
 def show_env_banner():
     """測試環境醒目提示，避免和正式環境搞混。"""
     if IS_TEST_ENV:
-        st.warning(f"🧪 測試環境：目前連線至 `{SUPABASE_SCHEMA}` schema，資料不會影響正式環境。")
+        key_type = "service key" if SUPABASE_SERVICE_KEY else "anon key"
+        st.warning(f"🧪 測試環境：目前連線至 `{SUPABASE_SCHEMA}` schema（使用 {key_type}），資料不會影響正式環境。")
+        st.caption(f"目前使用的金鑰角色：{key_role(SUPABASE_KEY)}（開啟 RLS 後，必須是 service_role 或 secret 才能正常讀寫）")
+        if not SUPABASE_SERVICE_KEY:
+            # 只列出名稱（不顯示內容），方便檢查 Secrets 是否寫對、有沒有被放進區段標題底下
+            try:
+                names = ", ".join(str(k) for k in st.secrets.keys())
+            except Exception:
+                names = "（無法讀取）"
+            st.caption(f"未讀到 SUPABASE_SERVICE_KEY。目前 Secrets 內偵測到的項目名稱：{names}")
 
 
 def error_detail(e: Exception) -> str:
