@@ -773,6 +773,7 @@ def fetch_all_users() -> list:
 def render_admin_tab(user: dict):
     st.subheader("🛠️ 管理員後台：成員帳號查詢與密碼重設")
     st.caption("此分頁僅管理員帳號可見，用於協助成員查詢忘記的帳號或重設密碼。")
+    st.caption(f"資料庫連線金鑰角色：{key_role(SUPABASE_KEY)}（開啟 RLS 前，請確認為 secret 或 service_role）")
 
     users_data = fetch_all_users()
 
