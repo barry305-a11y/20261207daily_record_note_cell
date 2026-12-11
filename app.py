@@ -62,12 +62,18 @@ def get_secret(key: str, default=None):
 ADMIN_USERNAME = get_secret("ADMIN_USERNAME", "barry305")
 
 # --- 連接 Supabase 資料庫 ---
-SUPABASE_URL = get_secret("SUPABASE_URL")
+SUPABASE_URL = str(get_secret("SUPABASE_URL") or "").strip()
 # 優先使用伺服器端專用的 service key（可略過 RLS）；未設定時沿用原本的 SUPABASE_KEY（anon key）
-SUPABASE_SERVICE_KEY = get_secret("SUPABASE_SERVICE_KEY")
-SUPABASE_KEY = SUPABASE_SERVICE_KEY or get_secret("SUPABASE_KEY")
+SUPABASE_SERVICE_KEY = str(get_secret("SUPABASE_SERVICE_KEY") or "").strip()
+SUPABASE_KEY = SUPABASE_SERVICE_KEY or str(get_secret("SUPABASE_KEY") or "").strip()
 if not SUPABASE_URL or not SUPABASE_KEY:
     st.error("尚未設定 SUPABASE_URL / SUPABASE_KEY，請至 Streamlit 的 Secrets 設定後重新啟動。")
+    st.stop()
+if not (SUPABASE_URL.isascii() and SUPABASE_KEY.isascii()):
+    st.error(
+        "Secrets 內的網址或金鑰含有中文或全形字元，通常是把說明文字當成金鑰貼上了。"
+        "請到 Streamlit 的 Secrets，確認 SUPABASE_URL、SUPABASE_KEY、SUPABASE_SERVICE_KEY 都是實際的值。"
+    )
     st.stop()
 
 
