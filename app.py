@@ -63,7 +63,9 @@ ADMIN_USERNAME = get_secret("ADMIN_USERNAME", "barry305")
 
 # --- 連接 Supabase 資料庫 ---
 SUPABASE_URL = get_secret("SUPABASE_URL")
-SUPABASE_KEY = get_secret("SUPABASE_KEY")
+# 優先使用伺服器端專用的 service key（可略過 RLS）；未設定時沿用原本的 SUPABASE_KEY（anon key）
+SUPABASE_SERVICE_KEY = get_secret("SUPABASE_SERVICE_KEY")
+SUPABASE_KEY = SUPABASE_SERVICE_KEY or get_secret("SUPABASE_KEY")
 if not SUPABASE_URL or not SUPABASE_KEY:
     st.error("尚未設定 SUPABASE_URL / SUPABASE_KEY，請至 Streamlit 的 Secrets 設定後重新啟動。")
     st.stop()
@@ -88,7 +90,8 @@ supabase = init_connection(SUPABASE_SCHEMA)
 def show_env_banner():
     """測試環境醒目提示，避免和正式環境搞混。"""
     if IS_TEST_ENV:
-        st.warning(f"🧪 測試環境：目前連線至 `{SUPABASE_SCHEMA}` schema，資料不會影響正式環境。")
+        key_type = "service key" if SUPABASE_SERVICE_KEY else "anon key"
+        st.warning(f"🧪 測試環境：目前連線至 `{SUPABASE_SCHEMA}` schema（使用 {key_type}），資料不會影響正式環境。")
 
 
 def error_detail(e: Exception) -> str:
