@@ -15,12 +15,6 @@ from supabase import Client, create_client
 # --- 頁面基本設定 (必須是第一個 Streamlit 指令；支援手機自適應) ---
 st.set_page_config(page_title="每日功過格", page_icon="☯️", layout="centered")
 
-try:
-    import bcrypt
-except ImportError:
-    st.error("缺少 bcrypt 套件，請在 requirements.txt 加入一行 `bcrypt` 後重新部署。")
-    st.stop()
-
 # ==========================================
 # 常數與設定
 # ==========================================
@@ -154,6 +148,16 @@ def today_tw() -> date:
     return datetime.now(TZ).date()
 
 
+def _bcrypt():
+    """延遲載入 bcrypt：套件有問題時只影響登入／改密碼，不會讓整個頁面空白。"""
+    try:
+        import bcrypt
+        return bcrypt
+    except ImportError:
+        st.error("缺少 bcrypt 套件，請在 requirements.txt 加入一行 `bcrypt` 後重新部署。")
+        st.stop()
+
+
 def legacy_hash(password: str) -> str:
     """舊版密碼雜湊（無鹽 SHA-256），僅用於驗證尚未升級的舊帳號。"""
     return hashlib.sha256(password.encode()).hexdigest()
@@ -166,14 +170,15 @@ def _prehash(password: str) -> bytes:
 
 def hash_password(password: str) -> str:
     """新版密碼雜湊：bcrypt（含隨機鹽）。"""
-    return bcrypt.hashpw(_prehash(password), bcrypt.gensalt(BCRYPT_ROUNDS)).decode()
+    bc = _bcrypt()
+    return bc.hashpw(_prehash(password), bc.gensalt(BCRYPT_ROUNDS)).decode()
 
 
 def verify_password(password: str, stored: str) -> tuple[bool, bool]:
     """回傳 (是否正確, 是否需要升級為 bcrypt)。同時相容新舊兩種格式。"""
     if stored.startswith("$2"):
         try:
-            return bcrypt.checkpw(_prehash(password), stored.encode()), False
+            return _bcrypt().checkpw(_prehash(password), stored.encode()), False
         except ValueError:
             return False, False
     return hmac.compare_digest(legacy_hash(password), stored), True
@@ -869,39 +874,3 @@ def render_admin_tab(user: dict):
             "選擇要重設密碼的成員帳號",
             options=list(name_map),
             format_func=lambda uname: f"{uname}（{name_map[uname]}）",
-        )
-        temp_password = st.text_input(
-            f"設定新／臨時密碼（至少 {MIN_PASSWORD_LEN} 碼）",
-            type="password",
-            placeholder="例如：1234",
-        )
-        confirm_temp_password = st.text_input("再次確認新密碼", type="password")
-
-        if st.form_submit_button("🔄 確認重設該成員密碼", type="primary", use_container_width=True):
-            if not temp_password or not confirm_temp_password:
-                st.warning("請完整輸入新密碼與確認密碼。")
-            elif (error := validate_new_password(temp_password, confirm_temp_password)):
-                st.error(error)
-            else:
-                (
-                    supabase.table("users")
-                    .update({"password_hash": hash_password(temp_password)})
-                    .eq("username", target_username)
-                    .execute()
-                )
-                st.success(
-                    f"✅ 已成功重設帳號 `{target_username}` 的密碼！"
-                    "請通知該成員使用新密碼登入（建議登入後於「帳號設定」自行修改）。"
-                )
-
-
-# ==========================================
-# 主應用程式
-# ==========================================
-PAGES = {
-    "✍️ 每日勾選": render_daily_tab,
-    "📊 自動統計報表": render_report_tab,
-    "⚙️ 我的功過清單": render_items_tab,
-    "🔐 帳號設定": render_account_tab,
-    "📖 使用說明": render_help_tab,
-}
