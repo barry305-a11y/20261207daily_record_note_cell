@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import plotly.graph_objects as go
+import bcrypt
 import streamlit as st
 from supabase import Client, create_client
 
@@ -124,26 +125,12 @@ def show_debug_error(e: Exception):
         st.code(str(e.json()) if callable(getattr(e, "json", None)) else str(e))
 
 
-# st.fragment 需要較新版 Streamlit；舊版則退回一般函式（功能不變，只是互動時會整頁重跑）
-fragment = getattr(st, "fragment", lambda func: func)
-
-
 # ==========================================
 # 通用輔助函式
 # ==========================================
 def today_tw() -> date:
     """以台灣時區取得今天日期（避免伺服器為 UTC 時日期差一天）。"""
     return datetime.now(TZ).date()
-
-
-def _bcrypt():
-    """延遲載入 bcrypt：套件有問題時只影響登入／改密碼，不會讓整個頁面空白。"""
-    try:
-        import bcrypt
-        return bcrypt
-    except ImportError:
-        st.error("缺少 bcrypt 套件，請在 requirements.txt 加入一行 `bcrypt` 後重新部署。")
-        st.stop()
 
 
 def legacy_hash(password: str) -> str:
@@ -158,15 +145,14 @@ def _prehash(password: str) -> bytes:
 
 def hash_password(password: str) -> str:
     """新版密碼雜湊：bcrypt（含隨機鹽）。"""
-    bc = _bcrypt()
-    return bc.hashpw(_prehash(password), bc.gensalt(BCRYPT_ROUNDS)).decode()
+    return bcrypt.hashpw(_prehash(password), bcrypt.gensalt(BCRYPT_ROUNDS)).decode()
 
 
 def verify_password(password: str, stored: str) -> tuple[bool, bool]:
     """回傳 (是否正確, 是否需要升級為 bcrypt)。同時相容新舊兩種格式。"""
     if stored.startswith("$2"):
         try:
-            return _bcrypt().checkpw(_prehash(password), stored.encode()), False
+            return bcrypt.checkpw(_prehash(password), stored.encode()), False
         except ValueError:
             return False, False
     return hmac.compare_digest(legacy_hash(password), stored), True
@@ -384,7 +370,7 @@ def render_login_form():
     with st.form("login_form"):
         username = st.text_input("帳號")
         password = st.text_input("密碼", type="password")
-        if st.form_submit_button("登入", use_container_width=True):
+        if st.form_submit_button("登入", width="stretch"):
             user = authenticate(username, password)
             if user:
                 st.session_state["user"] = user
@@ -398,7 +384,7 @@ def render_register_form():
         new_user = st.text_input("設定帳號 (英文或數字)")
         new_name = st.text_input("顯示名稱 / 暱稱")
         new_pass = st.text_input(f"設定密碼 (至少 {MIN_PASSWORD_LEN} 碼)", type="password")
-        if not st.form_submit_button("註冊帳號", use_container_width=True):
+        if not st.form_submit_button("註冊帳號", width="stretch"):
             return
 
         if not new_user.strip() or not new_pass or not new_name.strip():
@@ -526,7 +512,7 @@ def render_daily_tab(user: dict):
                         ):
                             selected_items.append(item)
 
-            if st.form_submit_button("💾 儲存此時段紀錄", type="primary", use_container_width=True):
+            if st.form_submit_button("💾 儲存此時段紀錄", type="primary", width="stretch"):
                 save_period_logs(user_id, date_str, time_period, active_items, selected_items, checked_item_ids)
                 flash(f"已成功儲存 {date_str} 【{time_period}】的功過紀錄！")
                 st.rerun()
@@ -556,7 +542,7 @@ def render_daily_tab(user: dict):
             key=f"note_{date_str}",
             placeholder="例如：今天下午開會時差點失去耐心，還好有深呼吸提醒自己；明天要提早 15 分鐘出門...",
         )
-        if st.form_submit_button("✍️ 儲存今日心得", use_container_width=True):
+        if st.form_submit_button("✍️ 儲存今日心得", width="stretch"):
             supabase.table("daily_notes").upsert(
                 {
                     "user_id": user_id,
@@ -573,7 +559,7 @@ def render_daily_tab(user: dict):
 # ==========================================
 # 分頁 2：自動統計報表
 # ==========================================
-@fragment
+@st.fragment
 def render_trend_section(df: pd.DataFrame):
     st.subheader("📈 善惡分數趨勢變化")
     chart_view = st.radio("選擇趨勢圖時間粒度：", list(CHART_VIEWS), horizontal=True, key="chart_radio")
@@ -599,15 +585,15 @@ def render_trend_section(df: pd.DataFrame):
         margin=dict(l=10, r=10, t=35, b=10),
         height=340,
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
 
-@fragment
+@st.fragment
 def render_summary_table_section(df: pd.DataFrame):
     st.subheader("📋 週期彙整數據表")
     table_view = st.radio("選擇檢視週期：", list(TABLE_VIEWS), horizontal=True, key="table_radio")
     freq = TABLE_VIEWS[table_view]
-    st.dataframe(summarize(df, freq, NET_LABEL[freq]), use_container_width=True)
+    st.dataframe(summarize(df, freq, NET_LABEL[freq]), width="stretch")
 
 
 def render_report_tab(user: dict):
@@ -660,9 +646,9 @@ def render_report_tab(user: dict):
             data=excel_state["data"],
             file_name=f"{user['display_name']}_功過紀錄報表_{today_tw().isoformat()}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
+            width="stretch",
         )
-    elif st.button("📦 產生 Excel 報表", use_container_width=True):
+    elif st.button("📦 產生 Excel 報表", width="stretch"):
         with st.spinner("報表產生中…"):
             st.session_state["excel_report"] = {"sig": sig, "data": generate_excel_report(df, notes)}
         st.rerun()
@@ -673,7 +659,7 @@ def render_report_tab(user: dict):
     render_summary_table_section(df)
 
     with st.expander("🔍 查看所有時段詳細勾選紀錄"):
-        st.dataframe(build_detail_df(df), use_container_width=True, hide_index=True)
+        st.dataframe(build_detail_df(df), width="stretch", hide_index=True)
 
     with st.expander("📖 查看歷史單日反思心得"):
         notes_to_show = kept_notes
@@ -700,7 +686,7 @@ def render_items_tab(user: dict):
         with c_pts:
             pts = st.number_input("分數", min_value=1, max_value=100, value=1)
 
-        if st.form_submit_button("新增至我的清單", use_container_width=True):
+        if st.form_submit_button("新增至我的清單", width="stretch"):
             clean_name = name.strip()
             if not clean_name:
                 st.warning("請輸入項目名稱")
@@ -722,7 +708,7 @@ def render_items_tab(user: dict):
     st.divider()
     st.subheader("🔄 同步最新預設項目")
     st.caption("只會補齊您清單中尚未擁有的預設項目，不會覆蓋既有項目或影響歷史紀錄。")
-    if st.button("🔄 同步補齊最新預設項目", use_container_width=True):
+    if st.button("🔄 同步補齊最新預設項目", width="stretch"):
         added_count = sync_default_items_for_user(user_id)
         fetch_items.clear()
         flash(f"已為您補齊 {added_count} 個新預設項目！" if added_count else "您的清單已包含所有最新預設項目。")
@@ -744,7 +730,7 @@ def render_items_tab(user: dict):
             st.write("🟢 啟用中" if item["is_active"] else "⚪ 已停用")
         with col_c:
             btn_label = "停用" if item["is_active"] else "重新啟用"
-            if st.button(btn_label, key=f"toggle_{item['id']}", use_container_width=True):
+            if st.button(btn_label, key=f"toggle_{item['id']}", width="stretch"):
                 (
                     supabase.table("merit_items")
                     .update({"is_active": not item["is_active"]})
@@ -767,7 +753,7 @@ def render_account_tab(user: dict):
 
     with st.form("update_profile_form"):
         new_display_name = st.text_input("顯示名稱 / 暱稱", value=user["display_name"])
-        if st.form_submit_button("更新顯示名稱", use_container_width=True):
+        if st.form_submit_button("更新顯示名稱", width="stretch"):
             if new_display_name.strip():
                 supabase.table("users").update({"display_name": new_display_name.strip()}).eq("id", user_id).execute()
                 st.session_state["user"]["display_name"] = new_display_name.strip()
@@ -783,7 +769,7 @@ def render_account_tab(user: dict):
         new_pass_1 = st.text_input(f"請輸入新密碼 (至少 {MIN_PASSWORD_LEN} 碼)", type="password")
         new_pass_2 = st.text_input("請再次確認新密碼", type="password")
 
-        if st.form_submit_button("確認修改密碼", type="primary", use_container_width=True):
+        if st.form_submit_button("確認修改密碼", type="primary", width="stretch"):
             if not old_pass or not new_pass_1 or not new_pass_2:
                 st.warning("請完整填寫所有密碼欄位")
             elif not authenticate(user["username"], old_pass):
@@ -850,7 +836,7 @@ def render_admin_tab(user: dict):
                 "display_name": "顯示暱稱",
                 "created_at": "註冊時間",
             })
-            st.dataframe(df_display, use_container_width=True, hide_index=True)
+            st.dataframe(df_display, width="stretch", hide_index=True)
             st.caption(f"共顯示 {len(df_display)} 位成員（系統總註冊人數：{len(df_users)} 位）")
     else:
         st.info("目前尚無任何註冊使用者。")
@@ -878,7 +864,7 @@ def render_admin_tab(user: dict):
         )
         confirm_temp_password = st.text_input("再次確認新密碼", type="password")
 
-        if st.form_submit_button("🔄 確認重設該成員密碼", type="primary", use_container_width=True):
+        if st.form_submit_button("🔄 確認重設該成員密碼", type="primary", width="stretch"):
             if not temp_password or not confirm_temp_password:
                 st.warning("請完整輸入新密碼與確認密碼。")
             elif (error := validate_new_password(temp_password, confirm_temp_password)):
@@ -919,7 +905,7 @@ def main_app():
         role_badge = " 🛡️ 管理員" if is_admin else ""
         st.markdown(f"### 👋 你好，{user['display_name']}{role_badge}")
     with col2:
-        if st.button("登出", use_container_width=True):
+        if st.button("登出", width="stretch"):
             st.session_state.clear()
             st.rerun()
 
