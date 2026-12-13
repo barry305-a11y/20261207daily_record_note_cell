@@ -788,15 +788,13 @@ def render_account_tab(user: dict):
 # 分頁 6：管理員後台 (僅限管理員可見)
 # ==========================================
 def fetch_all_users() -> list:
-    """取得全部成員（不含密碼雜湊）。"""
-    return (
-        supabase.table("users")
-        .select("id, username, display_name, created_at")
-        .order("id")
-        .execute()
-        .data
-        or []
-    )
+    """取得全部成員（不含密碼雜湊）。若資料表沒有 created_at 欄位（例如正式環境）則自動退回。"""
+    for columns in ("id, username, display_name, created_at", "id, username, display_name"):
+        try:
+            return supabase.table("users").select(columns).order("id").execute().data or []
+        except Exception:
+            if columns.endswith("display_name"):
+                raise  # 連基本欄位都查不到，是別的問題，照實拋出
 
 
 def render_admin_tab(user: dict):
@@ -832,11 +830,12 @@ def render_admin_tab(user: dict):
         if df_filtered.empty:
             st.info("找不到符合條件的成員。")
         else:
-            df_filtered = df_filtered.assign(
-                created_at=pd.to_datetime(df_filtered["created_at"], utc=True, errors="coerce")
-                .dt.tz_convert(TZ)
-                .dt.strftime("%Y-%m-%d %H:%M")
-            )
+            if "created_at" in df_filtered.columns:
+                df_filtered = df_filtered.assign(
+                    created_at=pd.to_datetime(df_filtered["created_at"], utc=True, errors="coerce")
+                    .dt.tz_convert(TZ)
+                    .dt.strftime("%Y-%m-%d %H:%M")
+                )
             df_display = df_filtered.rename(columns={
                 "id": "編號",
                 "username": "登入帳號",
