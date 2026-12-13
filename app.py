@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import hmac
 import io
 import json
 from datetime import date, datetime, timezone
@@ -20,6 +21,7 @@ st.set_page_config(page_title="每日功過格", page_icon="☯️", layout="cen
 TZ = ZoneInfo("Asia/Taipei")
 PERIODS = ["上午", "下午", "晚上"]
 MIN_PASSWORD_LEN = 4
+BCRYPT_ROUNDS = 12
 PAGE_SIZE = 1000  # Supabase 單次查詢預設上限為 1000 筆
 
 # 週期 → (strftime 格式, 索引欄位名稱, 淨得分欄位名稱)
@@ -146,8 +148,40 @@ def today_tw() -> date:
     return datetime.now(TZ).date()
 
 
-def hash_password(password: str) -> str:
+def _bcrypt():
+    """延遲載入 bcrypt：套件有問題時只影響登入／改密碼，不會讓整個頁面空白。"""
+    try:
+        import bcrypt
+        return bcrypt
+    except ImportError:
+        st.error("缺少 bcrypt 套件，請在 requirements.txt 加入一行 `bcrypt` 後重新部署。")
+        st.stop()
+
+
+def legacy_hash(password: str) -> str:
+    """舊版密碼雜湊（無鹽 SHA-256），僅用於驗證尚未升級的舊帳號。"""
     return hashlib.sha256(password.encode()).hexdigest()
+
+
+def _prehash(password: str) -> bytes:
+    """先轉成固定長度，避免 bcrypt 對超過 72 bytes 的密碼截斷或報錯（例如較長的中文密碼）。"""
+    return base64.b64encode(hashlib.sha256(password.encode()).digest())
+
+
+def hash_password(password: str) -> str:
+    """新版密碼雜湊：bcrypt（含隨機鹽）。"""
+    bc = _bcrypt()
+    return bc.hashpw(_prehash(password), bc.gensalt(BCRYPT_ROUNDS)).decode()
+
+
+def verify_password(password: str, stored: str) -> tuple[bool, bool]:
+    """回傳 (是否正確, 是否需要升級為 bcrypt)。同時相容新舊兩種格式。"""
+    if stored.startswith("$2"):
+        try:
+            return _bcrypt().checkpw(_prehash(password), stored.encode()), False
+        except ValueError:
+            return False, False
+    return hmac.compare_digest(legacy_hash(password), stored), True
 
 
 def validate_new_password(password: str, confirm: Optional[str] = None) -> Optional[str]:
@@ -160,15 +194,29 @@ def validate_new_password(password: str, confirm: Optional[str] = None) -> Optio
 
 
 def authenticate(username: str, password: str) -> Optional[dict]:
-    """驗證帳密；成功回傳不含密碼雜湊的使用者資料。"""
+    """驗證帳密；成功回傳不含密碼雜湊的使用者資料。
+    舊格式（SHA-256）的帳號在登入成功後會自動升級為 bcrypt，使用者不需要任何動作。"""
     res = (
         supabase.table("users")
-        .select("id, username, display_name")
+        .select("id, username, display_name, password_hash")
         .eq("username", username.strip())
-        .eq("password_hash", hash_password(password))
         .execute()
     )
-    return res.data[0] if res.data else None
+    if not res.data:
+        return None
+    row = res.data[0]
+
+    ok, needs_upgrade = verify_password(password, row.get("password_hash") or "")
+    if not ok:
+        return None
+
+    if needs_upgrade:
+        try:
+            supabase.table("users").update({"password_hash": hash_password(password)}).eq("id", row["id"]).execute()
+        except Exception:
+            pass  # 升級失敗不影響登入，下次登入會再嘗試
+
+    return {"id": row["id"], "username": row["username"], "display_name": row["display_name"]}
 
 
 def fetch_all(build_query: Callable) -> list:
