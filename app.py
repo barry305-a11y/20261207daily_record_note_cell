@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import hmac
 import io
 import json
 from datetime import date, datetime, timezone
@@ -14,12 +15,19 @@ from supabase import Client, create_client
 # --- 頁面基本設定 (必須是第一個 Streamlit 指令；支援手機自適應) ---
 st.set_page_config(page_title="每日功過格", page_icon="☯️", layout="centered")
 
+try:
+    import bcrypt
+except ImportError:
+    st.error("缺少 bcrypt 套件，請在 requirements.txt 加入一行 `bcrypt` 後重新部署。")
+    st.stop()
+
 # ==========================================
 # 常數與設定
 # ==========================================
 TZ = ZoneInfo("Asia/Taipei")
 PERIODS = ["上午", "下午", "晚上"]
 MIN_PASSWORD_LEN = 4
+BCRYPT_ROUNDS = 12
 PAGE_SIZE = 1000  # Supabase 單次查詢預設上限為 1000 筆
 
 # 週期 → (strftime 格式, 索引欄位名稱, 淨得分欄位名稱)
@@ -146,8 +154,29 @@ def today_tw() -> date:
     return datetime.now(TZ).date()
 
 
-def hash_password(password: str) -> str:
+def legacy_hash(password: str) -> str:
+    """舊版密碼雜湊（無鹽 SHA-256），僅用於驗證尚未升級的舊帳號。"""
     return hashlib.sha256(password.encode()).hexdigest()
+
+
+def _prehash(password: str) -> bytes:
+    """先轉成固定長度，避免 bcrypt 對超過 72 bytes 的密碼截斷或報錯（例如較長的中文密碼）。"""
+    return base64.b64encode(hashlib.sha256(password.encode()).digest())
+
+
+def hash_password(password: str) -> str:
+    """新版密碼雜湊：bcrypt（含隨機鹽）。"""
+    return bcrypt.hashpw(_prehash(password), bcrypt.gensalt(BCRYPT_ROUNDS)).decode()
+
+
+def verify_password(password: str, stored: str) -> tuple[bool, bool]:
+    """回傳 (是否正確, 是否需要升級為 bcrypt)。同時相容新舊兩種格式。"""
+    if stored.startswith("$2"):
+        try:
+            return bcrypt.checkpw(_prehash(password), stored.encode()), False
+        except ValueError:
+            return False, False
+    return hmac.compare_digest(legacy_hash(password), stored), True
 
 
 def validate_new_password(password: str, confirm: Optional[str] = None) -> Optional[str]:
@@ -160,15 +189,29 @@ def validate_new_password(password: str, confirm: Optional[str] = None) -> Optio
 
 
 def authenticate(username: str, password: str) -> Optional[dict]:
-    """驗證帳密；成功回傳不含密碼雜湊的使用者資料。"""
+    """驗證帳密；成功回傳不含密碼雜湊的使用者資料。
+    舊格式（SHA-256）的帳號在登入成功後會自動升級為 bcrypt，使用者不需要任何動作。"""
     res = (
         supabase.table("users")
-        .select("id, username, display_name")
+        .select("id, username, display_name, password_hash")
         .eq("username", username.strip())
-        .eq("password_hash", hash_password(password))
         .execute()
     )
-    return res.data[0] if res.data else None
+    if not res.data:
+        return None
+    row = res.data[0]
+
+    ok, needs_upgrade = verify_password(password, row.get("password_hash") or "")
+    if not ok:
+        return None
+
+    if needs_upgrade:
+        try:
+            supabase.table("users").update({"password_hash": hash_password(password)}).eq("id", row["id"]).execute()
+        except Exception:
+            pass  # 升級失敗不影響登入，下次登入會再嘗試
+
+    return {"id": row["id"], "username": row["username"], "display_name": row["display_name"]}
 
 
 def fetch_all(build_query: Callable) -> list:
@@ -773,6 +816,7 @@ def fetch_all_users() -> list:
 def render_admin_tab(user: dict):
     st.subheader("🛠️ 管理員後台：成員帳號查詢與密碼重設")
     st.caption("此分頁僅管理員帳號可見，用於協助成員查詢忘記的帳號或重設密碼。")
+    st.caption(f"資料庫連線金鑰角色：{key_role(SUPABASE_KEY)}（開啟 RLS 前，請確認為 secret 或 service_role）")
 
     users_data = fetch_all_users()
 
@@ -861,46 +905,3 @@ PAGES = {
     "🔐 帳號設定": render_account_tab,
     "📖 使用說明": render_help_tab,
 }
-ADMIN_PAGE = ("🛠️ 管理員後台", render_admin_tab)
-
-
-def main_app():
-    user = st.session_state["user"]
-    is_admin = user["username"] == ADMIN_USERNAME
-    show_env_banner()
-    show_flash()
-
-    col1, col2 = st.columns([3, 1])
-    with col1:
-        role_badge = " 🛡️ 管理員" if is_admin else ""
-        st.markdown(f"### 👋 你好，{user['display_name']}{role_badge}")
-    with col2:
-        if st.button("登出", use_container_width=True):
-            st.session_state.clear()
-            st.rerun()
-
-    pages = dict(PAGES)
-    if is_admin:
-        pages[ADMIN_PAGE[0]] = ADMIN_PAGE[1]
-
-    # 只渲染選取的頁面（st.tabs 會每次 rerun 執行所有分頁，造成不必要的資料庫查詢）
-    selected_page = st.radio(
-        "功能選單", list(pages), horizontal=True, label_visibility="collapsed", key="nav_page"
-    )
-    st.divider()
-    try:
-        pages[selected_page](user)
-    except Exception as e:
-        # 測試環境：Streamlit Cloud 會遮蔽資料庫錯誤內容，這裡直接顯示以便除錯（正式環境不顯示）
-        if IS_TEST_ENV and type(e).__name__ == "APIError":
-            st.error("🧪 資料庫錯誤（僅測試環境顯示詳細內容）")
-            show_debug_error(e)
-            st.stop()
-        raise
-
-
-# --- 程式進入點 ---
-if "user" not in st.session_state:
-    auth_section()
-else:
-    main_app()
