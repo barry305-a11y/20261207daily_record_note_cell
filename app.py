@@ -874,3 +874,82 @@ def render_admin_tab(user: dict):
             "選擇要重設密碼的成員帳號",
             options=list(name_map),
             format_func=lambda uname: f"{uname}（{name_map[uname]}）",
+        )
+        temp_password = st.text_input(
+            f"設定新／臨時密碼（至少 {MIN_PASSWORD_LEN} 碼）",
+            type="password",
+            placeholder="例如：1234",
+        )
+        confirm_temp_password = st.text_input("再次確認新密碼", type="password")
+
+        if st.form_submit_button("🔄 確認重設該成員密碼", type="primary", use_container_width=True):
+            if not temp_password or not confirm_temp_password:
+                st.warning("請完整輸入新密碼與確認密碼。")
+            elif (error := validate_new_password(temp_password, confirm_temp_password)):
+                st.error(error)
+            else:
+                (
+                    supabase.table("users")
+                    .update({"password_hash": hash_password(temp_password)})
+                    .eq("username", target_username)
+                    .execute()
+                )
+                st.success(
+                    f"✅ 已成功重設帳號 `{target_username}` 的密碼！"
+                    "請通知該成員使用新密碼登入（建議登入後於「帳號設定」自行修改）。"
+                )
+
+
+# ==========================================
+# 主應用程式
+# ==========================================
+PAGES = {
+    "✍️ 每日勾選": render_daily_tab,
+    "📊 自動統計報表": render_report_tab,
+    "⚙️ 我的功過清單": render_items_tab,
+    "🔐 帳號設定": render_account_tab,
+    "📖 使用說明": render_help_tab,
+}
+ADMIN_PAGE = ("🛠️ 管理員後台", render_admin_tab)
+
+
+def main_app():
+    user = st.session_state["user"]
+    is_admin = user["username"] == ADMIN_USERNAME
+    show_env_banner()
+    show_flash()
+
+    col1, col2 = st.columns([3, 1])
+    with col1:
+        role_badge = " 🛡️ 管理員" if is_admin else ""
+        st.markdown(f"### 👋 你好，{user['display_name']}{role_badge}")
+    with col2:
+        if st.button("登出", use_container_width=True):
+            st.session_state.clear()
+            st.rerun()
+
+    pages = dict(PAGES)
+    if is_admin:
+        pages[ADMIN_PAGE[0]] = ADMIN_PAGE[1]
+
+    # 只渲染選取的頁面（st.tabs 會每次 rerun 執行所有分頁，造成不必要的資料庫查詢）
+    selected_page = st.radio(
+        "功能選單", list(pages), horizontal=True, label_visibility="collapsed", key="nav_page"
+    )
+    st.divider()
+    try:
+        pages[selected_page](user)
+    except Exception as e:
+        # 測試環境：Streamlit Cloud 會遮蔽資料庫錯誤內容，這裡直接顯示以便除錯（正式環境不顯示）
+        if IS_TEST_ENV and type(e).__name__ == "APIError":
+            st.error("🧪 資料庫錯誤（僅測試環境顯示詳細內容）")
+            show_debug_error(e)
+            st.stop()
+        raise
+
+
+# --- 程式進入點 ---
+if "user" not in st.session_state:
+    auth_section()
+else:
+    main_app()
