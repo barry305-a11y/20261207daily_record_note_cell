@@ -4,3 +4,4 @@ pandas
 plotly
 openpyxl
 tzdata
+bcrypt
