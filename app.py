@@ -788,13 +788,15 @@ def render_account_tab(user: dict):
 # 分頁 6：管理員後台 (僅限管理員可見)
 # ==========================================
 def fetch_all_users() -> list:
-    """取得全部成員（不含密碼雜湊）。若資料表沒有 created_at 欄位則自動退回。"""
-    try:
-        query = supabase.table("users").select("id, username, display_name, created_at")
-        return query.order("id").execute().data or []
-    except Exception:
-        query = supabase.table("users").select("id, username, display_name")
-        return query.order("id").execute().data or []
+    """取得全部成員（不含密碼雜湊）。"""
+    return (
+        supabase.table("users")
+        .select("id, username, display_name, created_at")
+        .order("id")
+        .execute()
+        .data
+        or []
+    )
 
 
 def render_admin_tab(user: dict):
