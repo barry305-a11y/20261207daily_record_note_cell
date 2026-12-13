@@ -832,6 +832,11 @@ def render_admin_tab(user: dict):
         if df_filtered.empty:
             st.info("找不到符合條件的成員。")
         else:
+            df_filtered = df_filtered.assign(
+                created_at=pd.to_datetime(df_filtered["created_at"], utc=True, errors="coerce")
+                .dt.tz_convert(TZ)
+                .dt.strftime("%Y-%m-%d %H:%M")
+            )
             df_display = df_filtered.rename(columns={
                 "id": "編號",
                 "username": "登入帳號",
